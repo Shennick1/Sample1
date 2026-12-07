@@ -1,13 +1,13 @@
-# Blocked Invoice Reports Automation: Requirements and Solution Design
+# Blocked Invoice Reports Automation: Requirements Document
 
 | Item | Detail |
 |---|---|
 | Source | Knowledge-transfer (KT) call transcript, Deepak Sharma walking through the Raw Material and TP reports |
 | Participants | Shennick Kumar Santhilal (bot developer), Sushil Kumar (reviewer), Manish Kumar Sharma, Nikhil Chakraborty, Deepak Sharma (current report owner), Amit Sharma |
 | Status | Draft v0.1, derived from an auto-generated transcript |
-| Scope | Packaging, Raw Material and TP (Third-Party Merchandise) reports under Direct Procurement. Consolidated report is a follow-on item. |
+| Companion | `Blocked-Invoice-Reports-Solution-Design.md` (solution design) |
 
-> **Reading note.** The transcript is machine generated and contains mis-transcriptions (for example "Block" for the bot, "Pfizer input" for the input files, "first time" for what is probably a macro name). Where the meaning is uncertain, this document says so and lists the point in section 11 (Open Questions). Terms such as "blocked invoice" are inferred from the context ("past due", "invoice rejected", "in block invoices status") and should be confirmed.
+> **Reading note.** The transcript is machine generated and contains mis-transcriptions (for example "Block" for the bot, "Pfizer input" for the input files, "first time" for what is probably a macro name). Where the meaning is uncertain, this document says so and lists the point in section 10 (Open Questions). Terms such as "blocked invoice" are inferred from the context ("past due", "invoice rejected", "in block invoices status") and should be confirmed.
 
 ---
 
@@ -17,7 +17,7 @@ Three recurring Excel reports are produced manually today by running VBA macros 
 
 - **Current state:** manual, with a refresh about once every two weeks. A report takes substantial manual effort. Pulling delivery data from SAP alone takes 30 to 40 minutes.
 - **Target state:** a bot (RPA) that produces the three reports on a **daily** basis, mimicking the manual steps. It reports exceptions instead of silently failing.
-- **Business driver:** the client wants daily visibility. Source-file refresh frequency may therefore need to change on the client side as well (see section 11).
+- **Business driver:** the client wants daily visibility. Source-file refresh frequency may therefore need to change on the client side as well (see section 10).
 
 ## 2. Scope
 
@@ -31,7 +31,7 @@ Three recurring Excel reports are produced manually today by running VBA macros 
 7. Logging, exception handling and notifications.
 
 ### Out of scope for this phase (follow-on)
-- **Consolidated report** requested by Amit (section 8). Planned for discussion next week.
+- **Consolidated report** requested by Amit (section 7). Planned for discussion next week.
 - A separate "in-block invoice status" report that Amit and Manish are working on.
 - Automating quality-team POC lookup (no source exists; see 5.4).
 - Changing how SAP generates the scheduled source reports.
@@ -207,114 +207,7 @@ Deepak and Shennick confirmed that there is **no other difference** between the 
 | NFR-06 | **Traceability:** keep inputs and outputs per run for audit. |
 | NFR-07 | **Documentation:** SOP, run book and process definition. The call was recorded and Copilot transcription was enabled for this purpose. |
 
-## 7. Solution Design
-
-### 7.1 Approach
-
-Reproduce the manual process as a bot. The existing macros are reused where they work, because they encode the business logic that has been verified by the operators. The bot orchestrates the macros and does the manual parts (file handling, SAP lookups, formulas, pivots). Shennick's view: automation mimics the manual steps, so SAP-bound time stays the same.
-
-The technology is not specified in the transcript. The design below is tool-neutral. Any RPA platform with Excel and SAP GUI support, or a Python stack (for example openpyxl or xlwings with SAP GUI Scripting), can implement it. The choice is open (Q-1).
-
-### 7.2 Logical architecture
-
-```
-                 +-----------------------------+
- Scheduler  ---> |        Orchestrator         |  (daily / on demand)
-                 +--------------+--------------+
-                                |
-        for each report in [Packaging, Raw Material, TP]
-                                |
-   +------------+---------------+----------------+-------------+
-   |            |               |                |             |
-Input        Macro/Excel     Owner-name      Output         Publish &
-Acquisition  Processor       Enrichment      Builder        Notify
-   |            |               |                |             |
-SharePoint/  Macro workbook  SAP (SQVI,       Create-file    SharePoint
-input folder + 5 tabs +      ME23N) +         macro, columns AP Governance
-SAP delivery macro run       Stakeholder      pivots, MB51   + email
-                             Mapping master   batch check
-```
-
-### 7.3 Components
-
-| Component | Responsibility |
-|---|---|
-| Orchestrator | Schedule, loop over report types, isolate failures, collect run results. |
-| Config store | Per-report folder paths, tab names, macro names and order, column mappings, publish path, recipients. |
-| Input acquisition | Locate the latest files, download or read from the input folder, validate (FR-04 to FR-08). |
-| Excel processor | Prepare the macro workbook, run macros, create the output workbook. |
-| SAP connector | Reusable functions: `GetMrpController(material, plant)`, `GetPoOrgData(po)`, `GetRequisitioner(po)`, `GetNextLineMaterial(po)`, `GetBatches(materials, pos)`, `ExtractDelivery(...)`. |
-| Enrichment engine | Rule table (4.3) plus Stakeholder Mapping master maintenance. |
-| Output builder | Cancelled-item removal, helper and escalation columns, batch validation formatting, pivot and chart refresh. |
-| Publisher and notifier | Upload, naming, email, audit log. |
-
-### 7.4 End-to-end flow (per report)
-
-```
-Start
- ├─ Resolve config for report type
- ├─ Acquire 5 inputs → validate        ── fail → notify, stop this report
- ├─ Build macro workbook (tabs, date, plant format)
- ├─ Run macros in order                ── fail → notify, stop
- ├─ Blank owners?
- │    └─ yes → apply rule table → update master → re-run lookup
- │             unresolved → exception sheet
- ├─ Run Agreement + Create-file macros
- ├─ (TP) fix "rework" materials
- ├─ Output workbook: remove cancelled, add columns, formulas
- ├─ MB51 batch validation → red-highlight mismatches
- ├─ Update chart dates, repoint and refresh 5 pivots
- ├─ Save and publish to SharePoint
- └─ Notify (status, counts, exception list)
-```
-
-### 7.5 Owner-name decision logic
-
-```
-for row in Report where OwnerName is blank:
-    lookup = Stakeholder master by (Material, Plant)
-    if lookup found:                     OwnerName = analyst / MRP controller
-    else switch ResponsibleTeam:
-        "Two-way PO" | "Contract view":  OwnerName = GSR owner name
-        "GSR":                           PurchasingGroup = ME23N(PO).OrgData
-                                         OwnerName = master[PurchasingGroup].GSR owner
-        "Planning":                      SQVI MRP controller → add to master
-        "Indirect PO":                   OwnerName = ME23N(PO).Requisitioner
-        "Quality":                       leave blank (no source)
-    if still blank:                      write to exception sheet
-```
-
-### 7.6 Data and master files
-
-| Artifact | Purpose | Owner |
-|---|---|---|
-| Source files (5 per report) | Inputs | SAP scheduled jobs / SAP extraction |
-| Macro workbooks (3) | Business logic | Deepak |
-| Stakeholder Mapping workbook | POC list, purchasing group lookup | Deepak (operator) |
-| Output workbook | Published report | Bot |
-| Exception sheet | Unresolved owners, batch mismatches | Bot, reviewed by operator |
-
-### 7.7 Error handling
-
-| Condition | Handling |
-|---|---|
-| Missing or stale input file | Stop that report, notify with the file name and folder. |
-| Header mismatch | Stop and notify. |
-| Macro error | Stop, save a copy of the workbook state, notify. |
-| SAP session or timeout | Retry (configurable), then fail the step and notify. |
-| Owner not found | Leave blank, exception sheet (not a failure). |
-| Batch mismatch | Red highlight, exception sheet (not a failure). |
-| Publish failure | Keep the local file, retry, notify. |
-
-### 7.8 Delivery phases
-
-| Phase | Content |
-|---|---|
-| 1 | Packaging, then Raw Material, then TP, with manual input folder (FR-06). Test on non-production data. |
-| 2 | Automated SharePoint download and SAP delivery extraction. Requires the walkthrough with Mahendra. |
-| 3 | Consolidated report (section 8). |
-
-## 8. Follow-on Requirement: Consolidated Report
+## 7. Follow-on Requirement: Consolidated Report
 
 Requested by Amit. To be discussed next week with Amit and his partner. As captured:
 
@@ -324,9 +217,9 @@ Requested by Amit. To be discussed next week with Amit and his partner. As captu
 - Format agreed in the call: one consolidated file, with the report data in one sheet; the other sheets are kept separately (Shennick's reading was 15 sheets across three files).
 - Amit has another reporting need (in-block invoice status). Details to follow.
 
-Design implication: add a **Consolidation** step after the three reports complete, with a `SourceReport` column to preserve the origin of each row, and a duplicate-PO owner-conflict check. Both are design proposals and are not stated in the call.
+Design implication (see the Solution Design document): add a **Consolidation** step after the three reports complete, with a `SourceReport` column to preserve the origin of each row, and a duplicate-PO owner-conflict check. Both are design proposals and are not stated in the call.
 
-## 9. Dependencies, Access and Assumptions
+## 8. Dependencies, Access and Assumptions
 
 ### Needed by the developer
 
@@ -346,7 +239,7 @@ Design implication: add a **Consolidation** step after the three reports complet
 - The macros are stable and can be run unattended.
 - Report-type classification is by source folder, not vendor.
 
-## 10. Risks
+## 9. Risks
 
 | Risk | Impact | Mitigation |
 |---|---|---|
@@ -357,9 +250,9 @@ Design implication: add a **Consolidation** step after the three reports complet
 | Stakeholder master needs manual upkeep | Bot output degrades over time | Define an owner and a refresh process. Report unresolved rows each run. |
 | No SharePoint or SAP access yet, and no test data | Blocks development and testing | Escalate the access requests. Start with the manual input folder. |
 | Deepak's laptop storage issue | Delays handing over files | Free space and share files now; use the new SharePoint. |
-| Transcript errors | Wrong steps built | Walk the SOP with Deepak before build and confirm section 11. |
+| Transcript errors | Wrong steps built | Walk the SOP with Deepak before build and confirm section 10. |
 
-## 11. Open Questions
+## 10. Open Questions
 
 | # | Question | Who |
 |---|---|---|
@@ -376,7 +269,7 @@ Design implication: add a **Consolidation** step after the three reports complet
 | Q-11 | Who maintains the Stakeholder Mapping master after go-live? | Client, Deepak |
 | Q-12 | Can the delivery extraction be made faster (variants, filters, background job)? | Mahendra session |
 
-## 12. Action Items
+## 11. Action Items
 
 | Owner | Action |
 |---|---|
@@ -388,6 +281,3 @@ Design implication: add a **Consolidation** step after the three reports complet
 | Manish / Nikhil | Schedule the Amit session next week for the consolidated report and related activities. |
 | Team | Schedule the delivery-data walkthrough with Mahendra. |
 
----
-
-*Prepared from the call transcript. Items marked as inferred or open need confirmation before build.*
