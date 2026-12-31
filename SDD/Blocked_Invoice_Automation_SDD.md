@@ -49,7 +49,7 @@ This document designs the automation of two connected workstreams from the BRD.
 | A12 | Publish | Save dated output, log, notify | **Automate** | 1 | |
 | B01-B05 | Tracker build | Filter R-block, roll tracker, reconcile, populate | **Automate** | 1 | Key is VIM Document |
 | B06 | Classification | PO category by prefix | **Automate** | 1 | Unknown goes to review queue |
-| B07 | EKET delivery dates (SE16N) | **Automate** | 1 | Approved rule needed for missing or multiple lines |
+| B07 | Delivery dates | EKET delivery dates (SE16N) | **Automate** | 1 | Approved rule needed for missing or multiple lines |
 | B08-B09 | Actionability | Actionability, aging, buckets, flags | **Automate** | 1 | Direct rule must be signed off first |
 | B10-B11 | Reporting | Pivots and Trends | **Automate** | 1 | |
 | B12 | Allocation | Allocation-ready sheet | **Automate** | 1 | Append only newly actionable cases |
